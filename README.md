@@ -53,7 +53,7 @@ napari
 Or create the same environment by hand, without the `.yml` file:
 
 ```bash
-mamba create -n napari_rgc python=3.11 "napari=0.6" "pyqt=5" "libblas=*=*openblas" "numcodecs<0.16" pip
+mamba create -n napari_rgc python=3.12 "napari>=0.10" pyqt6 "libblas=*=*openblas" "numcodecs<0.16" pip
 mamba activate napari_rgc
 python -m pip install napari-grid-curator      # or e.g. napari-grid-curator==0.1.1
 python -m napari
@@ -65,9 +65,10 @@ Notes for conda/mamba environments:
 - Don't run `pip install -U napari` or `pip install "napari[all]"` in a conda environment.
   That replaces conda's napari/Qt with pip's and breaks Qt on Windows
   (`DLL load failed while importing QtWidgets`).
-- The version pins avoid known problems: the plugin currently needs Qt5
-  (newer napari versions, e.g. 0.10, require Qt6). `aicsimageio` needs `zarr<2.16`, which only works with
+- The version pins avoid known problems: `aicsimageio` needs `zarr<2.16`, which only works with
   `numcodecs<0.16`. On some Windows machines the MKL maths library crashes, so OpenBLAS is used.
+- Qt6 (napari >= 0.10) is recommended. Older Qt5 environments (napari <= 0.6 with `pyqt=5`)
+  still work, but scaling the UI (see below) is unreliable there.
 
 Or install latest development version:
 
@@ -126,23 +127,32 @@ Each filter is switched on with its checkbox. A nucleus excluded by a filter is 
 
 ### Small screens: smaller napari menus
 
-On small laptop screens the napari menus and the Grid Curator widget may not fit.
-[`scripts/napari_scaled.py`](https://github.com/jojofranz/napari-grid-curator/blob/main/scripts/napari_scaled.py)
+On small laptop screens the napari menus and the Grid Curator widget may not fit. The Grid
+Curator panel scrolls when it is taller than the window (the mouse wheel scrolls the panel; click
+a slider or field first to change its value with the wheel).
+
+To make everything smaller, [`scripts/napari_scaled.py`](https://github.com/jojofranz/napari-grid-curator/blob/main/scripts/napari_scaled.py)
 starts napari with a smaller UI:
 
 ```bash
 python scripts/napari_scaled.py                  # napari font size 7 (napari default: 9)
 python scripts/napari_scaled.py --font-size 8
-python scripts/napari_scaled.py --scale 0.8      # also shrink everything via QT_SCALE_FACTOR
+python scripts/napari_scaled.py --scale 0.7      # also shrink everything via QT_SCALE_FACTOR
 python scripts/napari_scaled.py --plugin         # also open the Grid Curator widget
 ```
 
 - `--font-size` uses napari's own font setting, works on any screen and only affects this session.
   It can also be set permanently in napari under *File > Preferences > Appearance*.
-- `--scale` sets `QT_SCALE_FACTOR`. It only works on screens with OS display scaling (e.g. a laptop
-  at 125-150% in Windows display settings): the factor times the display scaling must stay >= 1.
-  On a 100% screen, values below 1 make menus and widgets render incompletely. The script warns
-  if that happens.
+- `--scale` sets `QT_SCALE_FACTOR`. This works well with Qt6 (napari >= 0.10). With Qt5 it is
+  unreliable (cut-off menus and text, or widgets not drawn at all); the script warns in that case.
+
+Without the script, set the same environment variables before starting `napari`:
+
+| Shell | Smaller font | Scale everything |
+|---|---|---|
+| Windows cmd / Miniforge Prompt | `set NAPARI_APPEARANCE_FONT_SIZE=7` | `set QT_SCALE_FACTOR=0.7` |
+| PowerShell | `$env:NAPARI_APPEARANCE_FONT_SIZE="7"` | `$env:QT_SCALE_FACTOR="0.7"` |
+| Linux / macOS | `export NAPARI_APPEARANCE_FONT_SIZE=7` | `export QT_SCALE_FACTOR=0.7` |
 
 ### Supported Dataset Formats
 
