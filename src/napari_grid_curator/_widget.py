@@ -199,9 +199,49 @@ from proc import partition_images, partitions_to_grid, prepare_images_for_grid, 
 from proc_3d import partitions_to_grid_3d
 from dataset_loader import DatasetLoader
 
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+# backend_qtagg works with both Qt5 and Qt6 (backend_qt5agg is Qt5-only).
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from qtpy.QtWidgets import QWidget as QtQWidget
+from qtpy.QtWidgets import (
+    QAbstractSlider,
+    QAbstractSpinBox,
+    QComboBox,
+    QScrollArea,
+    QScrollBar,
+    QSizePolicy,
+)
+from qtpy.QtCore import QCoreApplication, QEvent, QObject
+
+
+class _WheelToScrollGuard(QObject):
+    """
+    Inside a scroll area, the mouse wheel should scroll the panel, not change the
+    value of whatever slider/spinbox/combobox happens to be under the cursor.
+    Unfocused input widgets forward wheel events to the scroll area instead; once
+    clicked (focused), they react to the wheel as usual.
+    """
+
+    def __init__(self, scroll_area):
+        super().__init__(scroll_area)
+        self._scroll_area = scroll_area
+
+    def guard(self, root):
+        """Install the guard on all wheel-sensitive input widgets below ``root``."""
+        for cls in (QAbstractSlider, QAbstractSpinBox, QComboBox):
+            for w in root.findChildren(cls):
+                if isinstance(w, QScrollBar):
+                    continue
+                w.setFocusPolicy(Qt.StrongFocus)  # no focus-on-wheel
+                w.removeEventFilter(self)
+                w.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Wheel and not obj.hasFocus():
+            QCoreApplication.sendEvent(self._scroll_area.verticalScrollBar(), event)
+            return True
+        return False
+
 
 class SimpleHistogramCanvas(QtQWidget):
     """
@@ -946,8 +986,34 @@ class ExclusionWidget(QWidget):
         main_layout.addLayout(self.choose_threshold_layout())
         main_layout.addLayout(self.save_dataset_layout())
         main_layout.addLayout(self.save_summary_only_layout())
-        self.setLayout(main_layout)
 
+        # Put all controls into a scroll area, so the panel scrolls instead of being
+        # squeezed/cut off when the window is too small (e.g. on laptop screens).
+        content = QWidget()
+        content.setLayout(main_layout)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
+        self.scroll_area.setWidget(content)
+        self._wheel_guard = _WheelToScrollGuard(self.scroll_area)
+        self._wheel_guard.guard(content)
+
+        outer_layout = QVBoxLayout()
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.addWidget(self.scroll_area)
+        self.setLayout(outer_layout)
+        # Expanding: napari then doesn't add a stretch below us, and the scroll area
+        # gets the full height of the dock.
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+
+
+    @property
+    def _camera(self):
+        """The viewer camera: ``viewer.scene.camera`` (napari >= 0.9), else ``viewer.camera``."""
+        scene = getattr(self.viewer, 'scene', None)
+        if scene is not None and hasattr(scene, 'camera'):
+            return scene.camera
+        return self.viewer.camera
 
     def create_horizontal_divider(self):
         """
@@ -1242,8 +1308,8 @@ class ExclusionWidget(QWidget):
         center_x = (bbox[2] + bbox[3]) / 2
         
         # Update viewer camera to center on cell
-        self.viewer.camera.center = (0, center_y, center_x)
-        self.viewer.camera.zoom = 2.0  # Zoom in on the cell
+        self._camera.center = (0, center_y, center_x)
+        self._camera.zoom = 2.0  # Zoom in on the cell
         
         # Update info display
         print(f"Slide mode: Showing cell {label} at ({center_y:.0f}, {center_x:.0f})")
@@ -1518,6 +1584,10 @@ class ExclusionWidget(QWidget):
             row_layout.addWidget(cmap_widget._widget._qwidget)
             parent_layout.addLayout(row_layout)
             self.channel_cmap_row_layouts.append(row_layout)
+
+        # New comboboxes: make the mouse wheel scroll the panel (see _WheelToScrollGuard)
+        if getattr(self, '_wheel_guard', None) is not None:
+            self._wheel_guard.guard(self.scroll_area.widget())
 
     def choose_exclusion_metrics_layout(self):
         """
@@ -1795,6 +1865,8 @@ class ExclusionWidget(QWidget):
         """
         main_layout = QVBoxLayout()
         self.graphics_widget = SimpleHistogramCanvas()
+        # Keep the histogram readable; the panel scrolls if there isn't enough space.
+        self.graphics_widget.setMinimumHeight(150)
         main_layout.addWidget(self.graphics_widget)
         return main_layout
     
@@ -2261,8 +2333,8 @@ class ExclusionWidget(QWidget):
         camera_center = None
         camera_zoom = None
         if self.has_initialized_scene:
-            camera_center = self.viewer.camera.center
-            camera_zoom = self.viewer.camera.zoom
+            camera_center = self._camera.center
+            camera_zoom = self._camera.zoom
         
         # Determine if we should load 3D volumes (for 3D datasets in mosaic mode)
         # Default: 3D datasets load volumes in mosaic mode for scrolling
@@ -2448,8 +2520,8 @@ class ExclusionWidget(QWidget):
             print(f"Restoring camera state...")
             # Restore camera state if it was preserved
             if camera_center is not None and camera_zoom is not None:
-                self.viewer.camera.center = camera_center
-                self.viewer.camera.zoom = camera_zoom
+                self._camera.center = camera_center
+                self._camera.zoom = camera_zoom
             else:
                 # Force viewer refresh only on first load
                 self.viewer.reset_view()
