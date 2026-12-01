@@ -36,12 +36,24 @@ except ImportError:
     AICSIMAGEIO_AVAILABLE = False
 
 
+_NUMPY_2 = int(np.__version__.split('.')[0]) >= 2
+
+
 class _NumpyCompatUnpickler(pickle.Unpickler):
-    """Load NumPy pickles across the numpy.core/numpy._core rename."""
+    """
+    Load NumPy pickles across the numpy.core -> numpy._core rename (NumPy 2.0).
+
+    NumPy 1.x has no ``numpy._core`` (pickles written with NumPy 2 fail to load);
+    NumPy 2.x still has ``numpy.core``, but only as a deprecated alias (warnings).
+    Map module paths to whatever the installed NumPy uses.
+    """
 
     def find_class(self, module, name):
-        if module.startswith('numpy._core'):
-            module = module.replace('numpy._core', 'numpy.core', 1)
+        if _NUMPY_2:
+            if module == 'numpy.core' or module.startswith('numpy.core.'):
+                module = 'numpy._core' + module[len('numpy.core'):]
+        elif module == 'numpy._core' or module.startswith('numpy._core.'):
+            module = 'numpy.core' + module[len('numpy._core'):]
         return super().find_class(module, name)
 
 
